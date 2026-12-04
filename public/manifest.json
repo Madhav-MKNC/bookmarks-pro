@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Bookmarks Pro",
+  "version": "0.1.0",
+  "description": "A realtime dashboard for your Chrome bookmarks.",
+  "permissions": ["bookmarks", "favicon"],
+  "host_permissions": [
+    "https://api.github.com/*",
+    "https://avatars.githubusercontent.com/*"
+  ],
+  "chrome_url_overrides": {
+    "newtab": "index.html"
+  },
+  "action": {
+    "default_title": "Open Bookmarks Pro"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
+}
