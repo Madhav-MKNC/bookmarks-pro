@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from 'react'
 import { useStoredState } from '../hooks/useStoredState'
 import { normalizeBookmarkUrl } from '../lib/bookmarks'
 import { formatNumber, tagHue } from '../lib/format'
 import {
   getCachedStars,
   getStarredRepos,
+  normalizeGithubUsername,
   type GithubRepo,
 } from '../lib/github'
 import { Icon } from './icons'
@@ -18,7 +27,7 @@ interface GitHubPanelProps {
   bookmarkedUrls: Set<string>
   importing: boolean
   onBookmark: (repo: GithubRepo) => Promise<void>
-  onImport: () => Promise<void>
+  onImport: (username: string) => Promise<void>
 }
 
 export function GitHubPanel({
@@ -29,18 +38,34 @@ export function GitHubPanel({
   onBookmark,
   onImport,
 }: GitHubPanelProps) {
-  const [stars, setStars] = useState<GithubRepo[]>(() => getCachedStars() ?? [])
-  const [loading, setLoading] = useState(() => !getCachedStars())
+  const [username, setUsername] = useStoredState<string>('bp.gh.user', '')
+  const [input, setInput] = useState(username)
+  const [stars, setStars] = useState<GithubRepo[]>(() =>
+    username ? (getCachedStars(username) ?? []) : [],
+  )
+  const [loading, setLoading] = useState(
+    () => Boolean(username) && !getCachedStars(username),
+  )
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<Set<string>>(() => new Set<string>())
   const [layout, setLayout] = useStoredState<RepoLayout>('bp.gh.layout', 'grid')
   const [sort, setSort] = useStoredState<RepoSort>('bp.gh.sort', 'recent')
+  const requestRef = useRef(0)
 
-  const load = useCallback(async (force = false) => {
+  const load = useCallback(async (user: string, force = false) => {
+    const clean = normalizeGithubUsername(user)
+    const requestId = ++requestRef.current
+    if (!clean) {
+      setStars([])
+      setError('')
+      setLoading(false)
+      return
+    }
     if (!force) {
-      const cached = getCachedStars()
+      const cached = getCachedStars(clean)
       if (cached) {
         setStars(cached)
+        setError('')
         setLoading(false)
         return
       }
@@ -48,18 +73,47 @@ export function GitHubPanel({
     setLoading(true)
     setError('')
     try {
-      const data = await getStarredRepos(force)
-      setStars(data)
+      const data = await getStarredRepos(clean, force)
+      if (requestRef.current === requestId) setStars(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load GitHub stars')
+      if (requestRef.current === requestId) {
+        setError(err instanceof Error ? err.message : 'Could not load GitHub stars')
+      }
     } finally {
-      setLoading(false)
+      if (requestRef.current === requestId) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    setInput(username)
+    setSaved(new Set<string>())
+    if (username) {
+      const cached = getCachedStars(username)
+      setStars(cached ?? [])
+      setLoading(!cached)
+      void load(username)
+    } else {
+      requestRef.current += 1
+      setStars([])
+      setError('')
+      setLoading(false)
+    }
+  }, [username, load])
+
+  const submitUser = (event: FormEvent) => {
+    event.preventDefault()
+    const clean = normalizeGithubUsername(input)
+    if (!clean) {
+      setError('Enter a valid GitHub username.')
+      return
+    }
+    setInput(clean)
+    if (clean.toLowerCase() === username.toLowerCase()) {
+      void load(clean, true)
+    } else {
+      setUsername(clean)
+    }
+  }
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -89,8 +143,9 @@ export function GitHubPanel({
   }
 
   const runImport = async () => {
+    if (!username) return
     try {
-      await onImport()
+      await onImport(username)
       setSaved(new Set(stars.map((repo) => repo.url)))
     } catch {
       // App shows the failure toast
@@ -102,7 +157,7 @@ export function GitHubPanel({
       <div className="github-head">
         <div className="github-title">
           <Icon name="github" size={19} />
-          <span className="github-sub">madhav-mknc</span>
+          <span className="github-sub">{username ? `@${username}` : 'not connected'}</span>
           <span className="github-count">
             {formatNumber(stars.length)} {stars.length === 1 ? 'star' : 'stars'}
           </span>
@@ -111,8 +166,10 @@ export function GitHubPanel({
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => void load(true)}
-            disabled={loading || importing}
+            onClick={() => {
+              if (username) void load(username, true)
+            }}
+            disabled={!username || loading || importing}
           >
             <Icon name="refresh" size={13} />
             Refresh
@@ -121,7 +178,7 @@ export function GitHubPanel({
             type="button"
             className="btn btn-sm btn-primary"
             onClick={() => void runImport()}
-            disabled={importing || loading}
+            disabled={!username || importing || loading}
           >
             {importing ? 'Importing...' : 'Fetch GH stars -> Bookmarks'}
           </button>
@@ -129,6 +186,20 @@ export function GitHubPanel({
       </div>
 
       <div className="gh-toolbar">
+        <form className="gh-user" onSubmit={submitUser}>
+          <Icon name="github" size={14} />
+          <input
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder="GitHub username"
+            aria-label="GitHub username"
+            spellCheck={false}
+          />
+          <button type="submit" className="btn btn-sm">
+            Load
+          </button>
+        </form>
+
         <div className="gh-search">
           <Icon name="search" size={15} />
           <input
@@ -139,6 +210,7 @@ export function GitHubPanel({
             aria-label="Search starred repositories"
           />
         </div>
+
         <label className="control">
           <span>Sort</span>
           <select value={sort} onChange={(event) => setSort(event.target.value as RepoSort)}>
@@ -147,6 +219,7 @@ export function GitHubPanel({
             <option value="name">Name</option>
           </select>
         </label>
+
         <div className="segmented" role="group" aria-label="Repository layout">
           <button
             type="button"
@@ -171,17 +244,25 @@ export function GitHubPanel({
 
       <div className="github-section">
         <div className="repo-list" data-layout={layout}>
-          {loading ? (
+          {!username ? (
+            <p className="repo-status">
+              {error || 'Enter your GitHub username to load your public starred repositories.'}
+            </p>
+          ) : loading ? (
             <p className="repo-status">Loading starred repositories...</p>
           ) : error ? (
             <div className="repo-status error">
               <span>{error}</span>
-              <button type="button" onClick={() => void load(true)}>
+              <button type="button" onClick={() => void load(username, true)}>
                 Retry
               </button>
             </div>
           ) : visible.length === 0 ? (
-            <p className="repo-status">No starred repositories match this search.</p>
+            <p className="repo-status">
+              {query.trim()
+                ? 'No starred repositories match this search.'
+                : `No public stars found for @${username}.`}
+            </p>
           ) : (
             visible.map((repo) => (
               <article className="repo-card" key={repo.id}>

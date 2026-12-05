@@ -546,8 +546,6 @@ export default function App() {
     [scope, pushToast],
   )
 
-  const ghAutoRef = useRef(false)
-
   const importStars = useCallback(
     async (repos: GithubRepo[]): Promise<number> => {
       const existing = new Set(entries.map((entry) => normalizeBookmarkUrl(entry.url)))
@@ -622,48 +620,28 @@ export default function App() {
     [importStars, pushToast],
   )
 
-  const handleImportStars = useCallback(async () => {
-    if (ghImporting) return
-    setGhImporting(true)
-    try {
-      pushToast({ message: 'Fetching GitHub stars...' })
-      const repos = await getStarredRepos(true)
-      const count = await importStars(repos)
-      pushToast({
-        message: count ? `Imported ${count} GitHub stars` : 'All GitHub stars already bookmarked',
-      })
-    } catch {
-      pushToast({ message: 'Could not import GitHub stars' })
-      throw new Error('Import failed')
-    } finally {
-      setGhImporting(false)
-    }
-  }, [ghImporting, importStars, pushToast])
-
-  useEffect(() => {
-    if (loading || error || ghAutoRef.current) return
-    if (localStorage.getItem('bp.gh.import.v1')) return
-    const now = Date.now()
-    const lock = Number(localStorage.getItem('bp.gh.import.lock') ?? 0)
-    if (Number.isFinite(lock) && now - lock < 10 * 60 * 1000) return
-    localStorage.setItem('bp.gh.import.lock', String(now))
-    ghAutoRef.current = true
-    void (async () => {
+  const handleImportStars = useCallback(
+    async (username: string) => {
+      if (ghImporting) return
       setGhImporting(true)
-      pushToast({ message: 'Importing GitHub stars...' })
       try {
-        const repos = await getStarredRepos(false)
+        pushToast({ message: 'Fetching GitHub stars...' })
+        const repos = await getStarredRepos(username, true)
         const count = await importStars(repos)
-        localStorage.setItem('bp.gh.import.v1', '1')
-        localStorage.removeItem('bp.gh.import.lock')
-        if (count > 0) pushToast({ message: `Imported ${count} GitHub stars` })
+        pushToast({
+          message: count
+            ? `Imported ${count} GitHub stars`
+            : 'All GitHub stars already bookmarked',
+        })
       } catch {
-        pushToast({ message: 'GitHub star import failed. Retry from the GitHub tab.' })
+        pushToast({ message: 'Could not import GitHub stars' })
+        throw new Error('Import failed')
       } finally {
         setGhImporting(false)
       }
-    })()
-  }, [loading, error, importStars, pushToast])
+    },
+    [ghImporting, importStars, pushToast],
+  )
 
   useEffect(() => {
     if (scope.kind === 'github' && selectMode) {
