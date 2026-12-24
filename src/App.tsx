@@ -12,7 +12,7 @@ import { Icon } from './components/icons'
 import { useBookmarks } from './hooks/useBookmarks'
 import { useMeta } from './hooks/useMeta'
 import { useStoredState } from './hooks/useStoredState'
-import { classifyBookmark, mergeTags } from './lib/categorize'
+import { CATEGORIES, classifyBookmark, mergeTags } from './lib/categorize'
 import { duplicateIds, filterEntries, folderSubtree, normalizeBookmarkUrl, sortEntries } from './lib/bookmarks'
 import type { StyleId, ThemeId } from './lib/appearance'
 import { formatNumber, isTypingTarget } from './lib/format'
@@ -41,6 +41,11 @@ export default function App() {
   const [grouped, setGrouped] = useStoredState<boolean>('bp.grouped', false)
   const [theme, setTheme] = useStoredState<ThemeId>('bp.theme', 'aurora')
   const [style, setStyle] = useStoredState<StyleId>('bp.style.v4', 'liquid')
+  const [customCategories, setCustomCategories] = useStoredState<string[]>('bp.categories.v1', [])
+  const [categoryAliases, setCategoryAliases] = useStoredState<Record<string, string | null>>(
+    'bp.categories.aliases.v1',
+    {},
+  )
   const [appearanceOpen, setAppearanceOpen] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(() => new Set<string>())
@@ -120,6 +125,209 @@ export default function App() {
   )
 
   const duplicates = useMemo(() => duplicateIds(entries), [entries])
+
+  const usedCategories = useMemo(() => {
+    const used = new Set<string>()
+    for (const entry of entries) {
+      const category = metas.get(entry.id)?.category
+      if (category) used.add(category)
+    }
+    return [...used]
+  }, [entries, metas])
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const entry of entries) {
+      const category = metas.get(entry.id)?.category
+      if (category) counts.set(category, (counts.get(category) ?? 0) + 1)
+    }
+    return counts
+  }, [entries, metas])
+
+  const categoryList = useMemo(() => {
+    const names: string[] = []
+    const seen = new Set<string>()
+    const add = (raw: string) => {
+      const name = raw.trim()
+      if (!name) return
+      const key = name.toLowerCase()
+      if (seen.has(key)) return
+      seen.add(key)
+      names.push(name)
+    }
+    for (const name of CATEGORIES) {
+      if (Object.prototype.hasOwnProperty.call(categoryAliases, name)) continue
+      add(name)
+    }
+    for (const name of customCategories) add(name)
+    for (const name of usedCategories) add(name)
+    for (const value of Object.values(categoryAliases)) {
+      if (value) add(value)
+    }
+    return names.sort((a, b) => collator.compare(a, b))
+  }, [categoryAliases, customCategories, usedCategories])
+
+  const resolveClassifiedCategory = useCallback(
+    (name: string): string => {
+      if (!name) return ''
+      if (Object.prototype.hasOwnProperty.call(categoryAliases, name)) {
+        return categoryAliases[name] ?? ''
+      }
+      return name
+    },
+    [categoryAliases],
+  )
+
+  const ensureCategory = useCallback(
+    (raw: string): string => {
+      const name = raw.trim().replace(/\s+/g, ' ')
+      if (!name) return ''
+      const existing = categoryList.find((item) => item.toLowerCase() === name.toLowerCase())
+      if (existing) return existing
+      const defaultName = CATEGORIES.find(
+        (item) => item.toLowerCase() === name.toLowerCase(),
+      )
+      if (defaultName) {
+        if (Object.prototype.hasOwnProperty.call(categoryAliases, defaultName)) {
+          const next = { ...categoryAliases }
+          delete next[defaultName]
+          setCategoryAliases(next)
+        }
+        return defaultName
+      }
+      setCustomCategories([...customCategories, name])
+      return name
+    },
+    [categoryList, categoryAliases, customCategories, setCategoryAliases, setCustomCategories],
+  )
+
+  const createCategory = useCallback(
+    (raw: string): string | null => {
+      const name = raw.trim().replace(/\s+/g, ' ')
+      if (!name) return 'Category name cannot be empty'
+      const existing = categoryList.find((item) => item.toLowerCase() === name.toLowerCase())
+      if (existing) return `"${existing}" already exists`
+      const defaultName = CATEGORIES.find((item) => item.toLowerCase() === name.toLowerCase())
+      if (defaultName) {
+        if (Object.prototype.hasOwnProperty.call(categoryAliases, defaultName)) {
+          const next = { ...categoryAliases }
+          delete next[defaultName]
+          setCategoryAliases(next)
+        }
+        return null
+      }
+      setCustomCategories([...customCategories, name])
+      return null
+    },
+    [categoryList, categoryAliases, customCategories, setCategoryAliases, setCustomCategories],
+  )
+
+  const renameCategory = useCallback(
+    (oldName: string, rawNew: string): string | null => {
+      const nextName = rawNew.trim().replace(/\s+/g, ' ')
+      if (!nextName) return 'Category name cannot be empty'
+      if (nextName === oldName) return null
+      const conflict = categoryList.find(
+        (item) => item.toLowerCase() === nextName.toLowerCase() && item !== oldName,
+      )
+      if (conflict) return `"${conflict}" already exists`
+      const affected = entries.filter((entry) => get(entry.id).category === oldName)
+      if (affected.length) {
+        bulkPatch(affected.map((entry) => ({ id: entry.id, changes: { category: nextName } })))
+      }
+      const nextAliases = { ...categoryAliases }
+      for (const [key, value] of Object.entries(nextAliases)) {
+        if (value && value.toLowerCase() === oldName.toLowerCase()) nextAliases[key] = nextName
+      }
+      const defaultOld = CATEGORIES.find((item) => item === oldName)
+      if (defaultOld) nextAliases[defaultOld] = nextName
+      for (const [key, value] of Object.entries(nextAliases)) {
+        if (value !== null && value.toLowerCase() === key.toLowerCase()) delete nextAliases[key]
+      }
+      setCategoryAliases(nextAliases)
+      const defaultNext = CATEGORIES.find(
+        (item) => item.toLowerCase() === nextName.toLowerCase(),
+      )
+      setCustomCategories(
+        (defaultNext
+          ? customCategories.filter(
+              (item) =>
+                item.toLowerCase() !== oldName.toLowerCase() &&
+                item.toLowerCase() !== nextName.toLowerCase(),
+            )
+          : [
+              ...customCategories.filter(
+                (item) =>
+                  item.toLowerCase() !== oldName.toLowerCase() &&
+                  item.toLowerCase() !== nextName.toLowerCase(),
+              ),
+              nextName,
+            ]
+        ),
+      )
+      if (scope.kind === 'category' && scope.id === oldName) {
+        setScope({ kind: 'category', id: nextName })
+      }
+      pushToast({
+        message: affected.length
+          ? `Renamed "${oldName}" to "${nextName}", updated ${affected.length} ${
+              affected.length === 1 ? 'bookmark' : 'bookmarks'
+            }`
+          : `Renamed "${oldName}" to "${nextName}"`,
+      })
+      return null
+    },
+    [
+      categoryList,
+      entries,
+      get,
+      bulkPatch,
+      categoryAliases,
+      setCategoryAliases,
+      setCustomCategories,
+      customCategories,
+      scope,
+      pushToast,
+    ],
+  )
+
+  const deleteCategory = useCallback(
+    (name: string) => {
+      const affected = entries.filter((entry) => get(entry.id).category === name)
+      if (affected.length) {
+        bulkPatch(affected.map((entry) => ({ id: entry.id, changes: { category: '' } })))
+      }
+      const nextAliases = { ...categoryAliases }
+      for (const [key, value] of Object.entries(nextAliases)) {
+        if (value && value.toLowerCase() === name.toLowerCase()) nextAliases[key] = null
+      }
+      const defaultName = CATEGORIES.find((item) => item.toLowerCase() === name.toLowerCase())
+      if (defaultName) nextAliases[defaultName] = null
+      setCategoryAliases(nextAliases)
+      setCustomCategories(
+        customCategories.filter((item) => item.toLowerCase() !== name.toLowerCase()),
+      )
+      if (scope.kind === 'category' && scope.id === name) setScope({ kind: 'all' })
+      pushToast({
+        message: affected.length
+          ? `Deleted "${name}", ${affected.length} ${
+              affected.length === 1 ? 'bookmark' : 'bookmarks'
+            } moved to Uncategorized`
+          : `Deleted "${name}"`,
+      })
+    },
+    [
+      entries,
+      get,
+      bulkPatch,
+      categoryAliases,
+      setCategoryAliases,
+      setCustomCategories,
+      customCategories,
+      scope,
+      pushToast,
+    ],
+  )
 
   const bookmarkedUrls = useMemo(
     () => new Set(entries.map((entry) => normalizeBookmarkUrl(entry.url))),
@@ -298,7 +506,10 @@ export default function App() {
       if (meta.category && meta.tags.length > 0) continue
       const classification = classifyBookmark(entry)
       const changes: Partial<Meta> = {}
-      if (!meta.category) changes.category = classification.category
+      if (!meta.category) {
+        const mapped = resolveClassifiedCategory(classification.category)
+        if (mapped) changes.category = mapped
+      }
       if (classification.tags.length > 0) {
         const merged = mergeTags(meta.tags, classification.tags)
         const changed =
@@ -309,7 +520,7 @@ export default function App() {
       if (Object.keys(changes).length > 0) updates.push({ id: entry.id, changes })
     }
     return bulkPatch(updates)
-  }, [entries, get, bulkPatch])
+  }, [entries, get, bulkPatch, resolveClassifiedCategory])
 
   const handleOrganize = useCallback(() => {
     const count = organizePending()
@@ -392,7 +603,7 @@ export default function App() {
       for (const entry of selectedEntries) {
         const meta = get(entry.id)
         const changes: Partial<Meta> = {}
-        if (category !== null) changes.category = category
+        if (category !== null) changes.category = ensureCategory(category)
         if (tags.length > 0) changes.tags = mergeTags(meta.tags, tags)
         if (Object.keys(changes).length > 0) updates.push({ id: entry.id, changes })
       }
@@ -403,7 +614,7 @@ export default function App() {
         message: count ? `Updated ${count} bookmarks` : 'Nothing to update',
       })
     },
-    [selectedEntries, get, bulkPatch, pushToast],
+    [selectedEntries, get, bulkPatch, pushToast, ensureCategory],
   )
 
   const bulkMove = useCallback(
@@ -462,11 +673,12 @@ export default function App() {
           title: data.title,
           url: data.url,
         })
+        const category = ensureCategory(data.category)
         patch(created.id, {
           tags: mergeTags(data.tags, classification.tags),
           note: data.note,
           starred: data.starred,
-          category: data.category || classification.category,
+          category: category || resolveClassifiedCategory(classification.category),
         })
         pushToast({ message: 'Bookmark added' })
       } else if (editor.id) {
@@ -480,13 +692,13 @@ export default function App() {
           tags: data.tags,
           note: data.note,
           starred: data.starred,
-          category: data.category,
+          category: ensureCategory(data.category),
         })
         pushToast({ message: 'Bookmark updated' })
       }
       setEditor(null)
     },
-    [editor, entries, folders, patch, pushToast],
+    [editor, entries, folders, patch, pushToast, ensureCategory, resolveClassifiedCategory],
   )
 
   const handleDelete = useCallback(async () => {
@@ -1016,6 +1228,7 @@ export default function App() {
             entry={editingEntry}
             meta={editor.id ? get(editor.id) : EMPTY_META}
             folders={folders}
+            categories={categoryList}
             defaultFolderId={defaultFolderId}
             onClose={() => setEditor(null)}
             onSave={handleSave}
@@ -1077,6 +1290,7 @@ export default function App() {
         {bulkEditOpen && selectedEntries.length > 0 ? (
           <BulkEditDialog
             count={selectedEntries.length}
+            categories={categoryList}
             onClose={() => setBulkEditOpen(false)}
             onApply={bulkEdit}
           />
@@ -1114,8 +1328,13 @@ export default function App() {
           <AppearancePanel
             theme={theme}
             style={style}
+            categories={categoryList}
+            categoryCounts={categoryCounts}
             onTheme={setTheme}
             onStyle={setStyle}
+            onCreateCategory={createCategory}
+            onRenameCategory={renameCategory}
+            onDeleteCategory={deleteCategory}
             onClose={() => setAppearanceOpen(false)}
           />
         ) : null}

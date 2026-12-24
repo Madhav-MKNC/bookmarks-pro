@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { CATEGORIES } from '../lib/categorize'
 import { parseTags } from '../lib/format'
 import type { Folder } from '../types'
 import { Icon } from './icons'
@@ -66,11 +65,12 @@ export function BulkBar({
 
 interface BulkEditDialogProps {
   count: number
+  categories: string[]
   onClose: () => void
   onApply: (category: string | null, tags: string[]) => Promise<void>
 }
 
-export function BulkEditDialog({ count, onClose, onApply }: BulkEditDialogProps) {
+export function BulkEditDialog({ count, categories, onClose, onApply }: BulkEditDialogProps) {
   const [category, setCategory] = useState('__keep')
   const [tagsText, setTagsText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -110,7 +110,7 @@ export function BulkEditDialog({ count, onClose, onApply }: BulkEditDialogProps)
           <select value={category} onChange={(event) => setCategory(event.target.value)}>
             <option value="__keep">Keep current category</option>
             <option value="">Uncategorized</option>
-            {CATEGORIES.map((item) => (
+            {categories.map((item) => (
               <option key={item} value={item}>
                 {item}
               </option>

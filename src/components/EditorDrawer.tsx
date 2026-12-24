@@ -1,8 +1,8 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
-import { CATEGORIES } from '../lib/categorize'
 import { domainOf } from '../lib/bookmarks'
 import { normalizeUrl, parseTags, tagHue } from '../lib/format'
 import type { EditorState, Entry, Folder, Meta, SaveData } from '../types'
+import { CategoryPicker } from './CategoryPicker'
 import { Icon } from './icons'
 
 interface EditorDrawerProps {
@@ -10,6 +10,7 @@ interface EditorDrawerProps {
   entry?: Entry
   meta: Meta
   folders: Folder[]
+  categories: string[]
   defaultFolderId: string
   onClose: () => void
   onSave: (data: SaveData) => Promise<void>
@@ -23,6 +24,7 @@ export function EditorDrawer({
   entry,
   meta,
   folders,
+  categories,
   defaultFolderId,
   onClose,
   onSave,
@@ -110,52 +112,54 @@ export function EditorDrawer({
         </div>
 
         <form className="drawer-form" onSubmit={submit}>
-          <label className="field">
-            <span className="eyebrow">Title</span>
-            <input
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              placeholder="Bookmark title"
-              autoFocus
-              spellCheck={false}
-            />
-          </label>
+          <div className="drawer-row">
+            <label className="field">
+              <span className="eyebrow">Title</span>
+              <input
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                placeholder="Bookmark title"
+                autoFocus
+                spellCheck={false}
+              />
+            </label>
 
-          <label className="field">
-            <span className="eyebrow">URL</span>
-            <input
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              placeholder="example.com"
-              spellCheck={false}
-              autoComplete="off"
-              inputMode="url"
-            />
-          </label>
+            <label className="field">
+              <span className="eyebrow">URL</span>
+              <input
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+                placeholder="example.com"
+                spellCheck={false}
+                autoComplete="off"
+                inputMode="url"
+              />
+            </label>
+          </div>
 
-          <label className="field">
-            <span className="eyebrow">Folder</span>
-            <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
-              {sortedFolders.length === 0 ? <option value={defaultFolderId}>Bookmarks</option> : null}
-              {sortedFolders.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folder.path}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="drawer-row">
+            <label className="field">
+              <span className="eyebrow">Folder</span>
+              <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
+                {sortedFolders.length === 0 ? <option value={defaultFolderId}>Bookmarks</option> : null}
+                {sortedFolders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folder.path}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-          <label className="field">
-            <span className="eyebrow">Category</span>
-            <select value={category} onChange={(event) => setCategory(event.target.value)}>
-              <option value="">Uncategorized</option>
-              {CATEGORIES.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </label>
+            <div className="field">
+              <span className="eyebrow">Category</span>
+              <CategoryPicker
+                value={category}
+                options={categories}
+                onChange={setCategory}
+                placeholder="Uncategorized or type to create"
+              />
+            </div>
+          </div>
 
           <label className="field">
             <span className="eyebrow">Tags</span>
@@ -181,7 +185,7 @@ export function EditorDrawer({
             </div>
           ) : null}
 
-          <label className="field">
+          <label className="field field-note">
             <span className="eyebrow">Note</span>
             <textarea
               value={note}
@@ -191,6 +195,8 @@ export function EditorDrawer({
             />
           </label>
 
+          <div className="drawer-foot">
+          <div className="drawer-foot-left">
           <button
             type="button"
             className={`star-toggle${starred ? ' on' : ''}`}
@@ -225,6 +231,7 @@ export function EditorDrawer({
               </button>
             </div>
           ) : null}
+          </div>
 
           {error ? (
             <p className="form-error" role="alert">
@@ -247,6 +254,7 @@ export function EditorDrawer({
                 {confirmDelete ? 'Confirm delete' : 'Delete'}
               </button>
             ) : null}
+          </div>
           </div>
         </form>
       </aside>

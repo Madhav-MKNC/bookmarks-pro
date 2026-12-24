@@ -54,14 +54,28 @@ export function TopBar({
           spellCheck={false}
           autoComplete="off"
         />
+        {query ? (
+          <button
+            type="button"
+            className="search-clear"
+            aria-label="Clear search"
+            title="Clear search"
+            onClick={() => {
+              onQuery('')
+              searchRef.current?.focus()
+            }}
+          >
+            <Icon name="close" size={12} />
+          </button>
+        ) : null}
         <kbd>{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
       </div>
 
       <button
         type="button"
         className="appearance-btn"
-        aria-label="Appearance"
-        title="Themes and styles"
+        aria-label="Settings"
+        title="Settings: appearance and categories"
         onClick={onAppearance}
       >
         <Icon name="palette" size={17} />
